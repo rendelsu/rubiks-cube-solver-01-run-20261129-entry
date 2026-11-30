@@ -338,7 +338,7 @@ function solveCube(c, budget, seed) {
     return bestSolution;
   }
   const lb = h1(twist, flip, slice);
-  for (let d1 = lb; d1 <= 12; d1++) {
+  for (let d1 = lb; d1 <= 18; d1++) {
     if (d1 >= bestTotal) break;
     sol1.length = 0;
     phase1Search(twist, flip, slice, d1, -1);
@@ -351,7 +351,7 @@ function solveCube(c, budget, seed) {
 const MOVE_NAMES = [];
 for (const f of 'URFDLB') { MOVE_NAMES.push(f); MOVE_NAMES.push(f + '2'); MOVE_NAMES.push(f + "'"); }
 
-const NODE_BUDGET = 22000000;
+const NODE_BUDGET = 38000000;
 
 const inputDir = process.env.MAKEFUN_INPUT_DIR || '/input';
 const outputDir = process.env.MAKEFUN_OUTPUT_DIR || '/output';
