@@ -205,6 +205,56 @@ function h1(twist, flip, slice) {
   const m = a > b ? a : b;
   return m > c ? m : c;
 }
+// Exact phase-1 distances up to depth 7, by BFS from the goal coordinate
+// triple over the joint (twist, flip, slice) space, stored in an
+// open-addressing hash. A state absent from the table is at distance >= 8.
+const PARTIAL_CAP = 1 << 25;
+const PARTIAL_MASK = PARTIAL_CAP - 1;
+const PARTIAL_EMPTY = 0xffffffff;
+const partialKeys = new Uint32Array(PARTIAL_CAP).fill(PARTIAL_EMPTY);
+const partialDists = new Int8Array(PARTIAL_CAP);
+function partialHash(key) { return (Math.imul(key, 2654435761) >>> 7) & PARTIAL_MASK; }
+function partialInsert(key, dist) {
+  let i = partialHash(key);
+  while (partialKeys[i] !== PARTIAL_EMPTY) i = (i + 1) & PARTIAL_MASK;
+  partialKeys[i] = key;
+  partialDists[i] = dist;
+}
+function partialLookup(key) {
+  let i = partialHash(key);
+  while (true) {
+    const k = partialKeys[i];
+    if (k === key) return partialDists[i];
+    if (k === PARTIAL_EMPTY) return -1;
+    i = (i + 1) & PARTIAL_MASK;
+  }
+}
+{
+  const encode = (t, f, s) => (t * 2048 + f) * 495 + s;
+  const goal = encode(0, 0, SLICE_SOLVED);
+  partialInsert(goal, 0);
+  let frontier = [goal];
+  for (let d = 1; d <= 7; d++) {
+    const next = [];
+    for (const code of frontier) {
+      const s = code % 495;
+      const tf = Math.floor(code / 495);
+      const f = tf % 2048;
+      const t = Math.floor(tf / 2048);
+      for (let m = 0; m < 18; m++) {
+        const nc = encode(twistMove[t * 18 + m], flipMove[f * 18 + m], sliceMove[s * 18 + m]);
+        if (partialLookup(nc) < 0) { partialInsert(nc, d); next.push(nc); }
+      }
+    }
+    frontier = next;
+  }
+}
+function hFull(twist, flip, slice) {
+  const d = partialLookup((twist * 2048 + flip) * 495 + slice);
+  if (d >= 0) return d;
+  const h = h1(twist, flip, slice);
+  return h > 8 ? h : 8;
+}
 function h2(cp, udep, sp) {
   const a = pruneCornerSlice[cp * 24 + sp];
   const b = pruneUdSlice[udep * 24 + sp];
@@ -308,6 +358,10 @@ function phase1Search(twist, flip, slice, depthLeft, prevFace) {
   }
   const h = h1(twist, flip, slice);
   if (h > depthLeft) return;
+  if (depthLeft <= 7) {
+    const d = partialLookup((twist * 2048 + flip) * 495 + slice);
+    if (d < 0 || d > depthLeft) return;
+  }
   if (sol1.length + h >= bestTotal) return;
   for (let m = 0; m < 18; m++) {
     const face = FACE_OF[m];
@@ -337,7 +391,7 @@ function solveCube(c, budget, seed) {
     finishPhase1();
     return bestSolution;
   }
-  const lb = h1(twist, flip, slice);
+  const lb = hFull(twist, flip, slice);
   for (let d1 = lb; d1 <= 18; d1++) {
     if (d1 >= bestTotal) break;
     sol1.length = 0;
@@ -348,10 +402,30 @@ function solveCube(c, budget, seed) {
   return bestSolution;
 }
 
+// The inverse cube state: position cp[i] holds cubie i, twisted back by co[i].
+function inverseCube(c) {
+  const inv = solvedCube();
+  for (let i = 0; i < 8; i++) { inv.cp[c.cp[i]] = i; inv.co[c.cp[i]] = (3 - c.co[i]) % 3; }
+  for (let i = 0; i < 12; i++) { inv.ep[c.ep[i]] = i; inv.eo[c.ep[i]] = c.eo[i]; }
+  return inv;
+}
+
+// A solution of the inverse cube, turned into a solution of the original:
+// reverse the moves and invert each (quarter <-> counter-quarter).
+function invertSolution(sol) {
+  const out = [];
+  for (let i = sol.length - 1; i >= 0; i--) {
+    const m = sol[i];
+    const power = m % 3;
+    out.push(m - power + (power === 1 ? 1 : power === 0 ? 2 : 0));
+  }
+  return out;
+}
+
 const MOVE_NAMES = [];
 for (const f of 'URFDLB') { MOVE_NAMES.push(f); MOVE_NAMES.push(f + '2'); MOVE_NAMES.push(f + "'"); }
 
-const NODE_BUDGET = 38000000;
+const NODE_BUDGET = 24000000;
 
 const inputDir = process.env.MAKEFUN_INPUT_DIR || '/input';
 const outputDir = process.env.MAKEFUN_OUTPUT_DIR || '/output';
@@ -360,7 +434,12 @@ for (const id of readdirSync(inputDir).sort()) {
   const cube = parseCube(text);
   let seed = 2166136261;
   for (let i = 0; i < text.length; i++) { seed ^= text.charCodeAt(i); seed = Math.imul(seed, 16777619); }
-  const solution = solveCube(cube, NODE_BUDGET, seed);
+  let solution = solveCube(cube, NODE_BUDGET / 2, seed);
+  const invSolution = solveCube(inverseCube(cube), NODE_BUDGET / 2, seed);
+  if (invSolution !== null) {
+    const flipped = invertSolution(invSolution);
+    if (solution === null || flipped.length < solution.length) solution = flipped;
+  }
   const out = solution === null ? '' : solution.map((m) => MOVE_NAMES[m]).join(' ');
   mkdirSync(join(outputDir, id), { recursive: true });
   const outFile = join(outputDir, id, 'solution.txt');
